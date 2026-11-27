@@ -2,6 +2,7 @@ import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { type INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { Address } from '@ton/core';
 import request from 'supertest';
 import { type App } from 'supertest/types';
 import { DataSource } from 'typeorm';
@@ -11,6 +12,7 @@ import {
   signCallback,
   TIMESTAMP_HEADER,
 } from '../src/modules/callbacks/callbacks.service';
+import { UsdtTonListener } from '../src/modules/usdt/ton-listener.service';
 import { YookassaService } from '../src/modules/yookassa/yookassa.service';
 import { setupApp } from '../src/setup-app';
 
@@ -322,16 +324,35 @@ describe('USDT invoices (e2e)', () => {
   let app: INestApplication<App>;
   let callbackServer: Server;
   let callbackUrl: string;
+  const received: Received[] = [];
+  const tonEvents: unknown[] = [];
+  const realFetch = global.fetch;
 
   const ton = 'UQCSm8yuftis-hKRkt4cMeevPx37C0kGeAOAL65zIl54SFj3';
   const ethereum = '0x03A15a4bA10CD3fB3F897279A4C77f4cB20034D5';
   const tron = 'TUzoqY6MeeBBx1gkVSSC459NAZMU6cNryp';
   const jetton = 'EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs';
   const usdtEth = '0xdAC17F958D2ee523a2206206994597C13D831ec7';
+  const tonRaw = Address.parse(ton).toRawString();
+  const jettonRaw = Address.parse(jetton).toRawString();
 
   beforeAll(async () => {
-    callbackServer = createServer((_req, res) => {
-      res.writeHead(200).end('ok');
+    jest.spyOn(global, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (!url.startsWith('https://tonapi.test/')) return realFetch(input, init);
+      if (new URL(url).searchParams.get('sort_order') === 'desc') {
+        return Response.json({ events: [], next_from: 0 });
+      }
+      return Response.json({ events: tonEvents, next_from: 0 });
+    });
+
+    callbackServer = createServer((req, res) => {
+      let body = '';
+      req.on('data', (c: Buffer) => (body += c.toString()));
+      req.on('end', () => {
+        received.push({ headers: req.headers, body });
+        res.writeHead(200).end('ok');
+      });
     });
     await new Promise<void>((r) => callbackServer.listen(0, '127.0.0.1', r));
     callbackUrl = `http://127.0.0.1:${(callbackServer.address() as AddressInfo).port}/cb`;
@@ -345,7 +366,13 @@ describe('USDT invoices (e2e)', () => {
 
   afterAll(async () => {
     await app.close();
+    jest.restoreAllMocks();
     await new Promise((r) => callbackServer.close(r));
+  });
+
+  beforeEach(() => {
+    tonEvents.length = 0;
+    received.length = 0;
   });
 
   const api = () => request(app.getHttpServer());
@@ -450,6 +477,67 @@ describe('USDT invoices (e2e)', () => {
     expect(created.body.payAddress).toBe(tron);
     expect(created.body.payAmount).toBe(10.5);
     expect(created.body.memo).toBeNull();
+  });
+
+  it('marks a TON invoice paid from a TonAPI jetton transfer and delivers invoice.paid', async () => {
+    const created = await api()
+      .post('/api/v1/invoices')
+      .set('x-api-key', KEY_A)
+      .send(body({ orderId: 'ton-paid' }))
+      .expect(201);
+    const id = created.body.id as string;
+    const txHash = 'cd'.repeat(32);
+
+    await app.get(DataSource).query(
+      `INSERT INTO usdt_cursors (network, cursor) VALUES ('ton', '0')
+       ON CONFLICT (network) DO UPDATE SET cursor = '0'`,
+    );
+    tonEvents.push({
+      event_id: txHash,
+      lt: 1000,
+      in_progress: false,
+      actions: [
+        {
+          type: 'JettonTransfer',
+          status: 'ok',
+          JettonTransfer: {
+            amount: '10500000',
+            comment: id,
+            recipient: { address: `0:${tonRaw.slice(2).toUpperCase()}` },
+            jetton: { address: `0:${jettonRaw.slice(2).toUpperCase()}` },
+          },
+        },
+      ],
+    });
+
+    const got = await api().get(`/api/v1/invoices/${id}`).set('x-api-key', KEY_A).expect(200);
+    expect(got.body.status).toBe('paid');
+    expect(got.body.paidAt).toBeTruthy();
+
+    await waitFor(() => received.some((item) => item.body.includes(id)));
+    const callbacks = received.filter((item) => item.body.includes(id));
+    expect(callbacks).toHaveLength(1);
+    expect(JSON.parse(callbacks[0].body)).toMatchObject({
+      event: 'invoice.paid',
+      invoice: { id, status: 'paid', network: 'ton' },
+    });
+
+    await app.get(UsdtTonListener).poll();
+    expect(received.filter((item) => item.body.includes(id))).toHaveLength(1);
+
+    const [row] = await app
+      .get(DataSource)
+      .query<{ status: string; tx_hash: string }[]>(
+        'SELECT status, tx_hash FROM invoices WHERE id = $1',
+        [id],
+      );
+    expect(row.status).toBe('paid');
+    expect(row.tx_hash).toBe(txHash);
+
+    const [cursor] = await app
+      .get(DataSource)
+      .query<{ cursor: string }[]>(`SELECT cursor FROM usdt_cursors WHERE network = 'ton'`);
+    expect(cursor.cursor).toBe('1000');
   });
 });
 

@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException } from '@nestjs/common';
 import type { Repository } from 'typeorm';
 import type { AppConfigService } from '../../config/app-config.service';
 import { type InvoiceEntity, UsdtNetwork } from '../database/entities/invoice.entity';
+import { UsdtTonListener } from './ton-listener.service';
 import { UsdtService } from './usdt.service';
 import type { UsdtWalletService } from './usdt-wallet.service';
 
@@ -25,6 +26,9 @@ describe('UsdtService.createPayment', () => {
 
   const update = jest.fn().mockResolvedValue({ affected: 1 });
   const query = jest.fn();
+  const findOneBy = jest.fn();
+  const poll = jest.fn();
+  const tonListener = { poll } as unknown as UsdtTonListener;
   type Tx = {
     update: jest.Mock;
     query: jest.Mock;
@@ -35,12 +39,14 @@ describe('UsdtService.createPayment', () => {
     query,
     transaction: async (fn) => fn(manager),
   };
-  const invoices = { manager } as unknown as Repository<InvoiceEntity>;
-  const service = new UsdtService(config, wallet, invoices);
+  const invoices = { manager, findOneBy } as unknown as Repository<InvoiceEntity>;
+  const service = new UsdtService(config, wallet, invoices, tonListener);
 
   beforeEach(() => {
     update.mockClear();
     query.mockReset();
+    findOneBy.mockReset();
+    poll.mockReset();
     query.mockImplementation((sql: string) => {
       if (sql.includes('pg_advisory_xact_lock')) return [];
       return [];
@@ -122,5 +128,15 @@ describe('UsdtService.createPayment', () => {
         network: UsdtNetwork.ETHEREUM,
       }),
     ).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('polls TON when a pending invoice is refreshed', async () => {
+    findOneBy.mockResolvedValue({ network: UsdtNetwork.TON });
+    await service.refreshStatus(INVOICE_ID);
+    expect(poll).toHaveBeenCalledTimes(1);
+
+    findOneBy.mockResolvedValue({ network: UsdtNetwork.ETHEREUM });
+    await service.refreshStatus(INVOICE_ID);
+    expect(poll).toHaveBeenCalledTimes(1);
   });
 });

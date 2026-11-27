@@ -42,6 +42,7 @@
     "@scure/base": "^1.2.6",
     "@scure/bip32": "^1.7.0",
     "@ton/core": "^0.63.1",
+    "@ton/ton": "^16.2.2",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
     "helmet": "^8.3.0",

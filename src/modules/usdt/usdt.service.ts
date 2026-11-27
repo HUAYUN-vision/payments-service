@@ -16,6 +16,7 @@ import type {
 import { allocatePayAmount, decimalToMicro, fromMicroUsdt, toMicroUsdt } from './amount';
 import { ethereumPaymentUrl } from './ethereum';
 import { tonPaymentUrl } from './ton';
+import { UsdtTonListener } from './ton-listener.service';
 import { tronPaymentUrl } from './tron';
 import { UsdtWalletService } from './usdt-wallet.service';
 
@@ -29,10 +30,20 @@ export class UsdtService implements PaymentProvider {
     private readonly config: AppConfigService,
     private readonly wallet: UsdtWalletService,
     @InjectRepository(InvoiceEntity) private readonly invoices: Repository<InvoiceEntity>,
+    private readonly tonListener: UsdtTonListener,
   ) {}
 
   isConfigured(): boolean {
     return this.wallet.isConfigured();
+  }
+
+  /** Для TON тот же опрос, что интервал. Ethereum и TRON подключатся своими слушателями. */
+  async refreshStatus(externalId: string): Promise<void> {
+    const invoice = await this.invoices.findOneBy({
+      provider: InvoiceProvider.USDT,
+      externalId,
+    });
+    if (invoice?.network === UsdtNetwork.TON) await this.tonListener.poll();
   }
 
   async createPayment(params: CreatePaymentParams): Promise<CreatedPayment> {
