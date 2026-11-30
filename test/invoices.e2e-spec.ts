@@ -12,6 +12,8 @@ import {
   signCallback,
   TIMESTAMP_HEADER,
 } from '../src/modules/callbacks/callbacks.service';
+import { addressToTopic, ETH_TRANSFER_TOPIC } from '../src/modules/usdt/eth-logs';
+import { UsdtEthereumListener } from '../src/modules/usdt/eth-listener.service';
 import { UsdtTonListener } from '../src/modules/usdt/ton-listener.service';
 import { YookassaService } from '../src/modules/yookassa/yookassa.service';
 import { setupApp } from '../src/setup-app';
@@ -35,6 +37,15 @@ describe('Invoices (e2e)', () => {
     // мок API YooKassa, остальные запросы (callback) идут по-настоящему
     jest.spyOn(global, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      // Слушатели USDT стартуют вместе с приложением. Сеть в этом блоке не нужна.
+      if (url.startsWith('https://eth.test')) {
+        const body = init?.body;
+        if (typeof body !== 'string') return new Response('{}', { status: 400 });
+        const message = JSON.parse(body) as { id?: number; method?: string };
+        const result = message.method === 'eth_blockNumber' ? '0x1' : [];
+        return Response.json({ jsonrpc: '2.0', id: message.id ?? 1, result });
+      }
+      if (url.startsWith('https://tonapi.test/')) return Response.json({ events: [] });
       if (!url.startsWith('https://api.yookassa.ru/')) return realFetch(input, init);
 
       const capture = url.match(/\/payments\/([^/]+)\/capture$/);
@@ -326,6 +337,8 @@ describe('USDT invoices (e2e)', () => {
   let callbackUrl: string;
   const received: Received[] = [];
   const tonEvents: unknown[] = [];
+  const ethLogs: unknown[] = [];
+  let ethBlock = 100;
   const realFetch = global.fetch;
 
   const ton = 'UQCSm8yuftis-hKRkt4cMeevPx37C0kGeAOAL65zIl54SFj3';
@@ -339,6 +352,7 @@ describe('USDT invoices (e2e)', () => {
   beforeAll(async () => {
     jest.spyOn(global, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.startsWith('https://eth.test')) return ethRpc(init);
       if (!url.startsWith('https://tonapi.test/')) return realFetch(input, init);
       if (new URL(url).searchParams.get('sort_order') === 'desc') {
         return Response.json({ events: [], next_from: 0 });
@@ -372,8 +386,31 @@ describe('USDT invoices (e2e)', () => {
 
   beforeEach(() => {
     tonEvents.length = 0;
+    ethLogs.length = 0;
+    ethBlock = 100;
     received.length = 0;
   });
+
+  function ethRpc(init: RequestInit | undefined): Response {
+    const body = init?.body;
+    if (typeof body !== 'string') return new Response('{}', { status: 400 });
+    const message = JSON.parse(body) as { id?: number; method?: string };
+    if (message.method === 'eth_blockNumber') {
+      return Response.json({
+        jsonrpc: '2.0',
+        id: message.id ?? 1,
+        result: '0x' + ethBlock.toString(16),
+      });
+    }
+    if (message.method === 'eth_getLogs') {
+      return Response.json({ jsonrpc: '2.0', id: message.id ?? 1, result: ethLogs });
+    }
+    return Response.json({
+      jsonrpc: '2.0',
+      id: message.id ?? 1,
+      error: { code: -32601, message: 'unknown method' },
+    });
+  }
 
   const api = () => request(app.getHttpServer());
   const body = (patch: Record<string, unknown> = {}) => ({
@@ -539,7 +576,115 @@ describe('USDT invoices (e2e)', () => {
       .query<{ cursor: string }[]>(`SELECT cursor FROM usdt_cursors WHERE network = 'ton'`);
     expect(cursor.cursor).toBe('1000');
   });
+
+  it('marks an Ethereum invoice paid only for a confirmed transfer of the exact pay amount', async () => {
+    const paid = await api()
+      .post('/api/v1/invoices')
+      .set('x-api-key', KEY_A)
+      .send(body({ network: 'ethereum', orderId: 'eth-paid', amount: 20 }))
+      .expect(201);
+    const other = await api()
+      .post('/api/v1/invoices')
+      .set('x-api-key', KEY_A)
+      .send(body({ network: 'ethereum', orderId: 'eth-other', amount: 30 }))
+      .expect(201);
+    const paidId = paid.body.id as string;
+    const otherId = other.body.id as string;
+    const payTx = '0x' + 'ab'.repeat(32);
+
+    await app.get(DataSource).query(
+      `INSERT INTO usdt_cursors (network, cursor) VALUES ('ethereum', '100')
+       ON CONFLICT (network) DO UPDATE SET cursor = '100'`,
+    );
+    ethLogs.push(
+      ethTransfer({ block: 101, amount: uint256Of(paid.body.paymentUrl as string), tx: payTx }),
+      ethTransfer({
+        block: 101,
+        amount: uint256Of(other.body.paymentUrl as string),
+        tx: '0x' + 'cd'.repeat(32),
+        contract: '0x' + '22'.repeat(20),
+      }),
+      ethTransfer({ block: 101, amount: 4_000_000n, tx: '0x' + 'ef'.repeat(32) }),
+      ethTransfer({
+        block: 102,
+        amount: uint256Of(other.body.paymentUrl as string),
+        tx: '0x' + '44'.repeat(32),
+      }),
+    );
+    ethBlock = 112;
+
+    await app.get(UsdtEthereumListener).poll();
+
+    const got = await api().get(`/api/v1/invoices/${paidId}`).set('x-api-key', KEY_A).expect(200);
+    expect(got.body.status).toBe('paid');
+    expect(got.body.paidAt).toBeTruthy();
+
+    const still = await api()
+      .get(`/api/v1/invoices/${otherId}`)
+      .set('x-api-key', KEY_A)
+      .expect(200);
+    expect(still.body.status).toBe('pending');
+
+    await waitFor(() => received.some((item) => item.body.includes(paidId)));
+    const callbacks = received.filter((item) => item.body.includes(paidId));
+    expect(callbacks).toHaveLength(1);
+    expect(JSON.parse(callbacks[0].body)).toMatchObject({
+      event: 'invoice.paid',
+      invoice: { id: paidId, status: 'paid', network: 'ethereum' },
+    });
+    expect(received.some((item) => item.body.includes(otherId))).toBe(false);
+
+    await app.get(UsdtEthereumListener).poll();
+    expect(received.filter((item) => item.body.includes(paidId))).toHaveLength(1);
+
+    const [row] = await app
+      .get(DataSource)
+      .query<{ status: string; tx_hash: string }[]>(
+        'SELECT status, tx_hash FROM invoices WHERE id = $1',
+        [paidId],
+      );
+    expect(row.status).toBe('paid');
+    expect(row.tx_hash).toBe(payTx);
+
+    const [untouched] = await app
+      .get(DataSource)
+      .query<{ status: string; tx_hash: string | null }[]>(
+        'SELECT status, tx_hash FROM invoices WHERE id = $1',
+        [otherId],
+      );
+    expect(untouched.status).toBe('pending');
+    expect(untouched.tx_hash).toBeNull();
+
+    const [cursor] = await app
+      .get(DataSource)
+      .query<{ cursor: string }[]>(`SELECT cursor FROM usdt_cursors WHERE network = 'ethereum'`);
+    expect(cursor.cursor).toBe('101');
+  });
 });
+
+function uint256Of(paymentUrl: string): bigint {
+  const match = /uint256=(\d+)/.exec(paymentUrl);
+  if (!match) throw new Error('payment url has no uint256');
+  return BigInt(match[1]);
+}
+
+function ethTransfer(patch: {
+  block: number;
+  amount: bigint;
+  tx: string;
+  contract?: string;
+}): Record<string, unknown> {
+  const ethereum = '0x03A15a4bA10CD3fB3F897279A4C77f4cB20034D5';
+  return {
+    address: patch.contract ?? '0xdAC17F958D2ee523a2206206994597C13D831ec7',
+    topics: [ETH_TRANSFER_TOPIC, addressToTopic('0x' + '11'.repeat(20)), addressToTopic(ethereum)],
+    data: '0x' + patch.amount.toString(16).padStart(64, '0'),
+    blockNumber: '0x' + patch.block.toString(16),
+    transactionHash: patch.tx,
+    logIndex: '0x0',
+    removed: false,
+  };
+}
 
 async function waitFor(cond: () => boolean, timeoutMs = 5000): Promise<void> {
   const start = Date.now();

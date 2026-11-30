@@ -17,10 +17,16 @@ export function toMicroUsdt(amount: number): bigint {
   return decimalToMicro(amount.toFixed(6));
 }
 
-export function fromMicroUsdt(units: bigint): number {
+/** Минимальные единицы → строка numeric(20,6). Без двоичного округления. */
+export function microToDecimal(units: bigint): string {
+  if (units < 0n) throw new Error('invalid USDT amount');
   const whole = units / MICRO;
   const frac = (units % MICRO).toString().padStart(6, '0');
-  return Number(`${whole}.${frac}`);
+  return `${whole}.${frac}`;
+}
+
+export function fromMicroUsdt(units: bigint): number {
+  return Number(microToDecimal(units));
 }
 
 /**

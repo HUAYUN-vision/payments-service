@@ -15,7 +15,9 @@ import type {
 } from '../invoices/payment-provider';
 import { allocatePayAmount, decimalToMicro, fromMicroUsdt, toMicroUsdt } from './amount';
 import { ethereumPaymentUrl } from './ethereum';
+import { etherscanConfigured } from './etherscan';
 import { tonPaymentUrl } from './ton';
+import { UsdtEthereumListener } from './eth-listener.service';
 import { UsdtTonListener } from './ton-listener.service';
 import { tronPaymentUrl } from './tron';
 import { UsdtWalletService } from './usdt-wallet.service';
@@ -31,19 +33,21 @@ export class UsdtService implements PaymentProvider {
     private readonly wallet: UsdtWalletService,
     @InjectRepository(InvoiceEntity) private readonly invoices: Repository<InvoiceEntity>,
     private readonly tonListener: UsdtTonListener,
+    private readonly ethListener: UsdtEthereumListener,
   ) {}
 
   isConfigured(): boolean {
     return this.wallet.isConfigured();
   }
 
-  /** Для TON тот же опрос, что интервал. Ethereum и TRON подключатся своими слушателями. */
+  /** Тот же опрос, что интервал слушателя этой сети. TRON подключится своим слушателем. */
   async refreshStatus(externalId: string): Promise<void> {
     const invoice = await this.invoices.findOneBy({
       provider: InvoiceProvider.USDT,
       externalId,
     });
     if (invoice?.network === UsdtNetwork.TON) await this.tonListener.poll();
+    if (invoice?.network === UsdtNetwork.ETHEREUM) await this.ethListener.poll();
   }
 
   async createPayment(params: CreatePaymentParams): Promise<CreatedPayment> {
@@ -100,7 +104,8 @@ export class UsdtService implements PaymentProvider {
     if (network === UsdtNetwork.TON) {
       if (this.config.get('USDT_TON_API_URL') && this.config.get('USDT_TON_API_KEY')) return;
     } else if (network === UsdtNetwork.ETHEREUM) {
-      if (this.config.get('USDT_ETH_RPC_URL')) return;
+      const url = this.config.get('USDT_ETH_RPC_URL');
+      if (url && etherscanConfigured(url, this.config.get('USDT_ETH_API_KEY'))) return;
     } else if (this.config.get('USDT_TRON_API_URL') && this.config.get('USDT_TRON_API_KEY')) {
       return;
     }

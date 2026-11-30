@@ -83,6 +83,8 @@ export const envSchema = z.object({
   USDT_TON_API_URL: optionalString,
   USDT_TON_API_KEY: optionalString,
   USDT_ETH_RPC_URL: optionalString,
+  /** Ключ Etherscan API v2. Для обычного JSON-RPC не нужен. */
+  USDT_ETH_API_KEY: optionalString,
   USDT_ETH_CONFIRMATIONS: z.coerce.number().int().positive().default(12),
   USDT_TRON_API_URL: optionalString,
   USDT_TRON_API_KEY: optionalString,

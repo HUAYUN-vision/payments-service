@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException } from '@nestjs/common';
 import type { Repository } from 'typeorm';
 import type { AppConfigService } from '../../config/app-config.service';
 import { type InvoiceEntity, UsdtNetwork } from '../database/entities/invoice.entity';
+import { UsdtEthereumListener } from './eth-listener.service';
 import { UsdtTonListener } from './ton-listener.service';
 import { UsdtService } from './usdt.service';
 import type { UsdtWalletService } from './usdt-wallet.service';
@@ -28,7 +29,9 @@ describe('UsdtService.createPayment', () => {
   const query = jest.fn();
   const findOneBy = jest.fn();
   const poll = jest.fn();
+  const ethPoll = jest.fn();
   const tonListener = { poll } as unknown as UsdtTonListener;
+  const ethListener = { poll: ethPoll } as unknown as UsdtEthereumListener;
   type Tx = {
     update: jest.Mock;
     query: jest.Mock;
@@ -40,17 +43,35 @@ describe('UsdtService.createPayment', () => {
     transaction: async (fn) => fn(manager),
   };
   const invoices = { manager, findOneBy } as unknown as Repository<InvoiceEntity>;
-  const service = new UsdtService(config, wallet, invoices, tonListener);
+  const service = new UsdtService(config, wallet, invoices, tonListener, ethListener);
 
   beforeEach(() => {
     update.mockClear();
     query.mockReset();
     findOneBy.mockReset();
     poll.mockReset();
+    ethPoll.mockReset();
     query.mockImplementation((sql: string) => {
       if (sql.includes('pg_advisory_xact_lock')) return [];
       return [];
     });
+  });
+
+  it('requires an Etherscan API key when the URL is Etherscan', async () => {
+    env.USDT_ETH_RPC_URL = 'https://api.etherscan.io/v2/api';
+    try {
+      await expect(
+        service.createPayment({
+          invoiceId: INVOICE_ID,
+          amount: 10.5,
+          description: null,
+          network: UsdtNetwork.ETHEREUM,
+        }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    } finally {
+      env.USDT_ETH_RPC_URL = 'https://eth.test';
+    }
+    expect(update).not.toHaveBeenCalled();
   });
 
   it('requires a configured network', async () => {
@@ -130,13 +151,20 @@ describe('UsdtService.createPayment', () => {
     ).rejects.toBeInstanceOf(ConflictException);
   });
 
-  it('polls TON when a pending invoice is refreshed', async () => {
+  it('polls the listener of the invoice network', async () => {
     findOneBy.mockResolvedValue({ network: UsdtNetwork.TON });
     await service.refreshStatus(INVOICE_ID);
     expect(poll).toHaveBeenCalledTimes(1);
+    expect(ethPoll).not.toHaveBeenCalled();
 
     findOneBy.mockResolvedValue({ network: UsdtNetwork.ETHEREUM });
     await service.refreshStatus(INVOICE_ID);
     expect(poll).toHaveBeenCalledTimes(1);
+    expect(ethPoll).toHaveBeenCalledTimes(1);
+
+    findOneBy.mockResolvedValue({ network: UsdtNetwork.TRON });
+    await service.refreshStatus(INVOICE_ID);
+    expect(poll).toHaveBeenCalledTimes(1);
+    expect(ethPoll).toHaveBeenCalledTimes(1);
   });
 });

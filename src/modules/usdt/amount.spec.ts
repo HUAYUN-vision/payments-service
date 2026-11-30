@@ -1,4 +1,10 @@
-import { allocatePayAmount, decimalToMicro, fromMicroUsdt, toMicroUsdt } from './amount';
+import {
+  allocatePayAmount,
+  decimalToMicro,
+  fromMicroUsdt,
+  microToDecimal,
+  toMicroUsdt,
+} from './amount';
 
 describe('USDT amount', () => {
   it('converts 10.50 to 10500000 micro-USDT', () => {
@@ -6,6 +12,8 @@ describe('USDT amount', () => {
     expect(decimalToMicro('10.50')).toBe(10_500_000n);
     expect(decimalToMicro('10.500000')).toBe(10_500_000n);
     expect(fromMicroUsdt(10_500_000n)).toBe(10.5);
+    expect(microToDecimal(10_500_001n)).toBe('10.500001');
+    expect(decimalToMicro(microToDecimal(10_500_001n))).toBe(10_500_001n);
   });
 
   it('round-trips every tail of 10.50', () => {
