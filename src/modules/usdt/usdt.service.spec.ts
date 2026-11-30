@@ -4,6 +4,7 @@ import type { AppConfigService } from '../../config/app-config.service';
 import { type InvoiceEntity, UsdtNetwork } from '../database/entities/invoice.entity';
 import { UsdtEthereumListener } from './eth-listener.service';
 import { UsdtTonListener } from './ton-listener.service';
+import { UsdtTronListener } from './tron-listener.service';
 import { UsdtService } from './usdt.service';
 import type { UsdtWalletService } from './usdt-wallet.service';
 
@@ -30,8 +31,10 @@ describe('UsdtService.createPayment', () => {
   const findOneBy = jest.fn();
   const poll = jest.fn();
   const ethPoll = jest.fn();
+  const tronPoll = jest.fn();
   const tonListener = { poll } as unknown as UsdtTonListener;
   const ethListener = { poll: ethPoll } as unknown as UsdtEthereumListener;
+  const tronListener = { poll: tronPoll } as unknown as UsdtTronListener;
   type Tx = {
     update: jest.Mock;
     query: jest.Mock;
@@ -43,7 +46,7 @@ describe('UsdtService.createPayment', () => {
     transaction: async (fn) => fn(manager),
   };
   const invoices = { manager, findOneBy } as unknown as Repository<InvoiceEntity>;
-  const service = new UsdtService(config, wallet, invoices, tonListener, ethListener);
+  const service = new UsdtService(config, wallet, invoices, tonListener, ethListener, tronListener);
 
   beforeEach(() => {
     update.mockClear();
@@ -51,6 +54,7 @@ describe('UsdtService.createPayment', () => {
     findOneBy.mockReset();
     poll.mockReset();
     ethPoll.mockReset();
+    tronPoll.mockReset();
     query.mockImplementation((sql: string) => {
       if (sql.includes('pg_advisory_xact_lock')) return [];
       return [];
@@ -156,15 +160,18 @@ describe('UsdtService.createPayment', () => {
     await service.refreshStatus(INVOICE_ID);
     expect(poll).toHaveBeenCalledTimes(1);
     expect(ethPoll).not.toHaveBeenCalled();
+    expect(tronPoll).not.toHaveBeenCalled();
 
     findOneBy.mockResolvedValue({ network: UsdtNetwork.ETHEREUM });
     await service.refreshStatus(INVOICE_ID);
     expect(poll).toHaveBeenCalledTimes(1);
     expect(ethPoll).toHaveBeenCalledTimes(1);
+    expect(tronPoll).not.toHaveBeenCalled();
 
     findOneBy.mockResolvedValue({ network: UsdtNetwork.TRON });
     await service.refreshStatus(INVOICE_ID);
     expect(poll).toHaveBeenCalledTimes(1);
     expect(ethPoll).toHaveBeenCalledTimes(1);
+    expect(tronPoll).toHaveBeenCalledTimes(1);
   });
 });

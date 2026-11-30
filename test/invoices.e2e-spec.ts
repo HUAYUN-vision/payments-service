@@ -15,6 +15,7 @@ import {
 import { addressToTopic, ETH_TRANSFER_TOPIC } from '../src/modules/usdt/eth-logs';
 import { UsdtEthereumListener } from '../src/modules/usdt/eth-listener.service';
 import { UsdtTonListener } from '../src/modules/usdt/ton-listener.service';
+import { UsdtTronListener } from '../src/modules/usdt/tron-listener.service';
 import { YookassaService } from '../src/modules/yookassa/yookassa.service';
 import { setupApp } from '../src/setup-app';
 
@@ -46,6 +47,7 @@ describe('Invoices (e2e)', () => {
         return Response.json({ jsonrpc: '2.0', id: message.id ?? 1, result });
       }
       if (url.startsWith('https://tonapi.test/')) return Response.json({ events: [] });
+      if (url.startsWith('https://tron.test')) return Response.json(tronBlock(1));
       if (!url.startsWith('https://api.yookassa.ru/')) return realFetch(input, init);
 
       const capture = url.match(/\/payments\/([^/]+)\/capture$/);
@@ -338,7 +340,9 @@ describe('USDT invoices (e2e)', () => {
   const received: Received[] = [];
   const tonEvents: unknown[] = [];
   const ethLogs: unknown[] = [];
+  const tronTransfers: unknown[] = [];
   let ethBlock = 100;
+  let tronHead = 1;
   const realFetch = global.fetch;
 
   const ton = 'UQCSm8yuftis-hKRkt4cMeevPx37C0kGeAOAL65zIl54SFj3';
@@ -353,6 +357,7 @@ describe('USDT invoices (e2e)', () => {
     jest.spyOn(global, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
       if (url.startsWith('https://eth.test')) return ethRpc(init);
+      if (url.startsWith('https://tron.test')) return tronRpc(url, init);
       if (!url.startsWith('https://tonapi.test/')) return realFetch(input, init);
       if (new URL(url).searchParams.get('sort_order') === 'desc') {
         return Response.json({ events: [], next_from: 0 });
@@ -387,7 +392,9 @@ describe('USDT invoices (e2e)', () => {
   beforeEach(() => {
     tonEvents.length = 0;
     ethLogs.length = 0;
+    tronTransfers.length = 0;
     ethBlock = 100;
+    tronHead = 1;
     received.length = 0;
   });
 
@@ -410,6 +417,26 @@ describe('USDT invoices (e2e)', () => {
       id: message.id ?? 1,
       error: { code: -32601, message: 'unknown method' },
     });
+  }
+
+  function tronRpc(url: string, init: RequestInit | undefined): Response {
+    const parsed = new URL(url);
+    if (parsed.pathname === '/wallet/getnowblock') return Response.json(tronBlock(tronHead));
+    if (parsed.pathname === '/wallet/getblockbynum') {
+      const raw = init?.body;
+      if (typeof raw !== 'string') return new Response('{}', { status: 400 });
+      const body = JSON.parse(raw) as { num?: number };
+      if (typeof body.num !== 'number') return new Response('{}', { status: 400 });
+      return Response.json(tronBlock(body.num));
+    }
+    if (parsed.pathname.endsWith('/transactions/trc20')) {
+      return Response.json({
+        success: true,
+        data: tronTransfers,
+        meta: { page_size: tronTransfers.length },
+      });
+    }
+    return new Response('{}', { status: 404 });
   }
 
   const api = () => request(app.getHttpServer());
@@ -660,12 +687,119 @@ describe('USDT invoices (e2e)', () => {
       .query<{ cursor: string }[]>(`SELECT cursor FROM usdt_cursors WHERE network = 'ethereum'`);
     expect(cursor.cursor).toBe('101');
   });
+
+  it('marks a TRON invoice paid only for a confirmed transfer of the exact pay amount', async () => {
+    const paid = await api()
+      .post('/api/v1/invoices')
+      .set('x-api-key', KEY_A)
+      .send(body({ network: 'tron', orderId: 'tron-paid', amount: 20 }))
+      .expect(201);
+    const other = await api()
+      .post('/api/v1/invoices')
+      .set('x-api-key', KEY_A)
+      .send(body({ network: 'tron', orderId: 'tron-other', amount: 30 }))
+      .expect(201);
+    const paidId = paid.body.id as string;
+    const otherId = other.body.id as string;
+    const payTx = 'ab'.repeat(32);
+
+    await app.get(DataSource).query(
+      `INSERT INTO usdt_cursors (network, cursor) VALUES ('tron', '100')
+       ON CONFLICT (network) DO UPDATE SET cursor = '100'`,
+    );
+    // 19 подтверждений: голова 119 закрывает блок 101, блок 102 ещё рано.
+    tronHead = 119;
+    tronTransfers.push(
+      tronTransfer({ block: 101, amount: '20000000', tx: payTx }),
+      tronTransfer({
+        block: 101,
+        amount: '30000000',
+        tx: 'cd'.repeat(32),
+        contract: 'TOtherToken',
+      }),
+      tronTransfer({ block: 101, amount: '4000000', tx: 'ef'.repeat(32) }),
+      tronTransfer({ block: 102, amount: '30000000', tx: '44'.repeat(32) }),
+    );
+
+    await app.get(UsdtTronListener).poll();
+
+    const got = await api().get(`/api/v1/invoices/${paidId}`).set('x-api-key', KEY_A).expect(200);
+    expect(got.body.status).toBe('paid');
+    expect(got.body.paidAt).toBeTruthy();
+
+    const still = await api()
+      .get(`/api/v1/invoices/${otherId}`)
+      .set('x-api-key', KEY_A)
+      .expect(200);
+    expect(still.body.status).toBe('pending');
+
+    await waitFor(() => received.some((item) => item.body.includes(paidId)));
+    const callbacks = received.filter((item) => item.body.includes(paidId));
+    expect(callbacks).toHaveLength(1);
+    expect(JSON.parse(callbacks[0].body)).toMatchObject({
+      event: 'invoice.paid',
+      invoice: { id: paidId, status: 'paid', network: 'tron' },
+    });
+    expect(received.some((item) => item.body.includes(otherId))).toBe(false);
+
+    await app.get(UsdtTronListener).poll();
+    expect(received.filter((item) => item.body.includes(paidId))).toHaveLength(1);
+
+    const [row] = await app
+      .get(DataSource)
+      .query<{ status: string; tx_hash: string }[]>(
+        'SELECT status, tx_hash FROM invoices WHERE id = $1',
+        [paidId],
+      );
+    expect(row.status).toBe('paid');
+    expect(row.tx_hash).toBe(payTx);
+
+    const [untouched] = await app
+      .get(DataSource)
+      .query<{ status: string; tx_hash: string | null }[]>(
+        'SELECT status, tx_hash FROM invoices WHERE id = $1',
+        [otherId],
+      );
+    expect(untouched.status).toBe('pending');
+    expect(untouched.tx_hash).toBeNull();
+
+    const [cursor] = await app
+      .get(DataSource)
+      .query<{ cursor: string }[]>(`SELECT cursor FROM usdt_cursors WHERE network = 'tron'`);
+    expect(cursor.cursor).toBe('101');
+  });
 });
 
 function uint256Of(paymentUrl: string): bigint {
   const match = /uint256=(\d+)/.exec(paymentUrl);
   if (!match) throw new Error('payment url has no uint256');
   return BigInt(match[1]);
+}
+
+function tronBlock(number: number): Record<string, unknown> {
+  return { block_header: { raw_data: { number, timestamp: number * 3000 } } };
+}
+
+function tronTransfer(patch: {
+  block: number;
+  amount: string;
+  tx: string;
+  contract?: string;
+}): Record<string, unknown> {
+  return {
+    transaction_id: patch.tx,
+    token_info: {
+      symbol: 'USDT',
+      address: patch.contract ?? 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',
+      decimals: 6,
+      name: 'Tether USD',
+    },
+    block_timestamp: patch.block * 3000,
+    from: 'TFromAddress',
+    to: 'TUzoqY6MeeBBx1gkVSSC459NAZMU6cNryp',
+    type: 'Transfer',
+    value: patch.amount,
+  };
 }
 
 function ethTransfer(patch: {

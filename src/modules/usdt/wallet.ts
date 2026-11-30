@@ -36,9 +36,7 @@ export type UsdtWalletAddresses = {
 
 /** Три публичных адреса приёма USDT. Приватный ключ наружу не возвращается. */
 export function deriveUsdtAddresses(password: string): UsdtWalletAddresses {
-  if (!password) throw new Error('USDT wallet password is empty');
-
-  const seed = pbkdf2Sync(password, SALT, PBKDF2_ITERATIONS, SEED_LENGTH, 'sha512');
+  const seed = openSeed(password);
   try {
     return {
       ton: tonAddress(seed),
@@ -50,11 +48,49 @@ export function deriveUsdtAddresses(password: string): UsdtWalletAddresses {
   }
 }
 
+/**
+ * Ключ той же деривации, что и адрес этой сети.
+ * Байты стираются после `use`. Колбэк не должен их сохранять.
+ */
+export function withUsdtPrivateKey<T>(
+  password: string,
+  chain: 'ton' | 'ethereum' | 'tron',
+  use: (privateKey: Uint8Array) => T,
+): T {
+  const seed = openSeed(password);
+  try {
+    const privateKey =
+      chain === 'ton'
+        ? tonPrivateKey(seed)
+        : hdPrivateKey(seed, chain === 'ethereum' ? ETH_PATH : TRON_PATH);
+    try {
+      return use(privateKey);
+    } finally {
+      privateKey.fill(0);
+    }
+  } finally {
+    seed.fill(0);
+  }
+}
+
+function openSeed(password: string): Uint8Array {
+  if (!password) throw new Error('USDT wallet password is empty');
+  return pbkdf2Sync(password, SALT, PBKDF2_ITERATIONS, SEED_LENGTH, 'sha512');
+}
+
 function tonAddress(seed: Uint8Array): string {
+  const secret = tonPrivateKey(seed);
+  try {
+    return tonV4R2Address(ed25519.getPublicKey(secret));
+  } finally {
+    secret.fill(0);
+  }
+}
+
+function tonPrivateKey(seed: Uint8Array): Uint8Array {
   const mac = createHmac('sha512', seed).update(TON_HMAC_LABEL).digest();
   try {
-    const publicKey = ed25519.getPublicKey(mac.subarray(0, 32));
-    return tonV4R2Address(publicKey);
+    return Uint8Array.from(mac.subarray(0, 32));
   } finally {
     mac.fill(0);
   }
@@ -109,10 +145,9 @@ function eip55(raw: Uint8Array): string {
 }
 
 /**
- * Идёт по пути BIP-32 и сразу стирает приватный ключ каждого узла.
- * Наружу уходит только копия сжатого публичного ключа.
+ * Идёт по пути BIP-32. Наружу уходит копия ключа: буфер узла после этого стирается.
  */
-function compressedPublicKey(seed: Uint8Array, indexes: readonly number[]): Uint8Array {
+function hdPrivateKey(seed: Uint8Array, indexes: readonly number[]): Uint8Array {
   let node = HDKey.fromMasterSeed(seed);
   try {
     for (const index of indexes) {
@@ -120,11 +155,21 @@ function compressedPublicKey(seed: Uint8Array, indexes: readonly number[]): Uint
       wipeHd(node);
       node = child;
     }
-    const publicKey = node.publicKey;
-    if (!publicKey) throw new Error('HD key has no public key');
-    return Uint8Array.from(publicKey);
+    const privateKey = node.privateKey;
+    if (!privateKey) throw new Error('HD key has no private key');
+    return Uint8Array.from(privateKey);
   } finally {
     wipeHd(node);
+  }
+}
+
+/** Сжатый публичный ключ того же узла, из которого считается адрес. */
+function compressedPublicKey(seed: Uint8Array, indexes: readonly number[]): Uint8Array {
+  const privateKey = hdPrivateKey(seed, indexes);
+  try {
+    return secp256k1.getPublicKey(privateKey, true);
+  } finally {
+    privateKey.fill(0);
   }
 }
 

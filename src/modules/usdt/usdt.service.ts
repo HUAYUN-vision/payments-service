@@ -19,6 +19,7 @@ import { etherscanConfigured } from './etherscan';
 import { tonPaymentUrl } from './ton';
 import { UsdtEthereumListener } from './eth-listener.service';
 import { UsdtTonListener } from './ton-listener.service';
+import { UsdtTronListener } from './tron-listener.service';
 import { tronPaymentUrl } from './tron';
 import { UsdtWalletService } from './usdt-wallet.service';
 
@@ -34,13 +35,14 @@ export class UsdtService implements PaymentProvider {
     @InjectRepository(InvoiceEntity) private readonly invoices: Repository<InvoiceEntity>,
     private readonly tonListener: UsdtTonListener,
     private readonly ethListener: UsdtEthereumListener,
+    private readonly tronListener: UsdtTronListener,
   ) {}
 
   isConfigured(): boolean {
     return this.wallet.isConfigured();
   }
 
-  /** Тот же опрос, что интервал слушателя этой сети. TRON подключится своим слушателем. */
+  /** Тот же опрос, что интервал слушателя этой сети. */
   async refreshStatus(externalId: string): Promise<void> {
     const invoice = await this.invoices.findOneBy({
       provider: InvoiceProvider.USDT,
@@ -48,6 +50,7 @@ export class UsdtService implements PaymentProvider {
     });
     if (invoice?.network === UsdtNetwork.TON) await this.tonListener.poll();
     if (invoice?.network === UsdtNetwork.ETHEREUM) await this.ethListener.poll();
+    if (invoice?.network === UsdtNetwork.TRON) await this.tronListener.poll();
   }
 
   async createPayment(params: CreatePaymentParams): Promise<CreatedPayment> {

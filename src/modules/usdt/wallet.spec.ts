@@ -17,6 +17,19 @@ describe('deriveUsdtAddresses', () => {
     expect(parsed.address.workChain).toBe(0);
   });
 
+  it('returns the same addresses every time', () => {
+    expect(deriveUsdtAddresses(PASSWORD)).toEqual(deriveUsdtAddresses(PASSWORD));
+  });
+
+  it('changes all three addresses when the password changes', () => {
+    const first = deriveUsdtAddresses(PASSWORD);
+    const second = deriveUsdtAddresses(`${PASSWORD}-other`);
+    expect(
+      new Set([first.ton, first.ethereum, first.tron, second.ton, second.ethereum, second.tron])
+        .size,
+    ).toBe(6);
+  });
+
   it('rejects an empty password', () => {
     expect(() => deriveUsdtAddresses('')).toThrow(/empty/);
   });
