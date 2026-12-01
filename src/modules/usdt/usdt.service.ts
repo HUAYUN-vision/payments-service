@@ -91,7 +91,7 @@ export class UsdtService implements PaymentProvider {
         paymentUrl:
           network === UsdtNetwork.ETHEREUM
             ? ethereumPaymentUrl(payAddress, micro)
-            : tronPaymentUrl(payAddress),
+            : tronPaymentUrl(payAddress, micro),
         network,
         payAmount: fromMicroUsdt(micro),
         payAddress,

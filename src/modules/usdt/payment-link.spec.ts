@@ -1,4 +1,4 @@
-import { USDT_ETHEREUM_CONTRACT, USDT_TON_MASTER } from './contracts';
+import { USDT_ETHEREUM_CONTRACT, USDT_TON_MASTER, USDT_TRON_CONTRACT } from './contracts';
 import { ethereumPaymentUrl } from './ethereum';
 import { toMicroUsdt } from './amount';
 import { tonPaymentUrl } from './ton';
@@ -21,7 +21,10 @@ describe('USDT payment links', () => {
     );
   });
 
-  it('uses the TRON address itself as the payment url', () => {
-    expect(tronPaymentUrl('TAddress')).toBe('TAddress');
+  it('builds a Trust Wallet TRON USDT link with the contract and decimal amount', () => {
+    expect(tronPaymentUrl('TAddress', MICRO)).toBe(
+      `https://link.trustwallet.com/send?asset=c195_t${USDT_TRON_CONTRACT}&address=TAddress&amount=10.500000`,
+    );
+    expect(tronPaymentUrl('TAddress', MICRO + 1n)).toContain('amount=10.500001');
   });
 });

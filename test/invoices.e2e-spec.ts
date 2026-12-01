@@ -531,13 +531,15 @@ describe('USDT invoices (e2e)', () => {
     expect(row.pay_amount).toBe('10.500001');
   });
 
-  it('uses the TRON address as the payment url', async () => {
+  it('puts the USDT contract and pay amount into the TRON payment url', async () => {
     const created = await api()
       .post('/api/v1/invoices')
       .set('x-api-key', KEY_A)
       .send(body({ network: 'tron', orderId: 'tron-1' }))
       .expect(201);
-    expect(created.body.paymentUrl).toBe(tron);
+    expect(created.body.paymentUrl).toBe(
+      `https://link.trustwallet.com/send?asset=c195_tTR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t&address=${tron}&amount=10.500000`,
+    );
     expect(created.body.payAddress).toBe(tron);
     expect(created.body.payAmount).toBe(10.5);
     expect(created.body.memo).toBeNull();
