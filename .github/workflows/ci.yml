@@ -52,6 +52,17 @@ jobs:
       ref: ${{ needs.version.outputs.tag }}
       version: ${{ needs.version.outputs.version }}
 
+  # main: компактный архив Node.js (dist + production node_modules) в GitHub Release
+  node-bundle:
+    needs: version
+    if: needs.version.outputs.released == 'true'
+    uses: HUAYUN-vision/ci-cd-workflows/.github/workflows/node-bundle.yml@v1
+    permissions:
+      contents: write
+    with:
+      ref: ${{ needs.version.outputs.tag }}
+      version: ${{ needs.version.outputs.version }}
+
   dependabot-auto-merge:
     needs: [ci, secret-scan, docker-check]
     if: github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]'
