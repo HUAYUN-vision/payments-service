@@ -115,6 +115,13 @@ export function parseOwnerTransaction(
 function transactionSucceeded(tx: Transaction): boolean {
   const description = tx.description;
   if (description.type !== 'generic') return false;
+  // Жетоны уже на jetton-кошельке. Уведомление несёт 1 nanoton, и кошелёк приёма
+  // не тратит на него свой баланс: compute пропускается, тело сообщения на месте.
+  if (description.aborted && description.computePhase.type === 'skipped') {
+    return (
+      description.computePhase.reason === 'no-gas' || description.computePhase.reason === 'no-state'
+    );
+  }
   if (description.aborted) return false;
   if (description.computePhase.type === 'vm' && !description.computePhase.success) return false;
   if (description.actionPhase && !description.actionPhase.success) return false;

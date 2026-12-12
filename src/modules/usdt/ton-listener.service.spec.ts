@@ -108,6 +108,13 @@ describe('UsdtTonListener', () => {
       Object.assign(row, patch);
       return { affected: 1 };
     },
+    count: () =>
+      [...rows.values()].filter(
+        (row) =>
+          row.provider === InvoiceProvider.USDT &&
+          row.network === UsdtNetwork.TON &&
+          row.status === InvoiceStatus.PENDING,
+      ).length,
   } as unknown as Repository<InvoiceEntity>;
 
   const cursors = {
@@ -291,6 +298,30 @@ describe('UsdtTonListener', () => {
     expect(rows.get(INVOICE_ID)?.status).toBe(InvoiceStatus.PAID);
     expect(rows.get(INVOICE_ID)?.txHash).toBe(payment.hash().toString('hex'));
     expect(stored).toEqual({ network: UsdtNetwork.TON, cursor: '41' });
+  });
+
+  it('pays a no-gas notification that the cursor already passed', async () => {
+    env.USDT_TON_API_URL = 'https://toncenter.com/api/v2/jsonRPC';
+    stored = { network: UsdtNetwork.TON, cursor: '100' };
+    const owner = Address.parse(WALLET);
+    const jettonWallet = new Address(0, Buffer.alloc(32, 7));
+    const missed = chainTx(50n, jettonWallet, owner);
+    missed.description = {
+      type: 'generic',
+      aborted: true,
+      creditFirst: true,
+      computePhase: { type: 'skipped', reason: 'no-gas' },
+      destroyed: false,
+    };
+    jest.spyOn(JettonMaster.prototype, 'getWalletAddress').mockResolvedValue(jettonWallet);
+    jest.spyOn(TonClient.prototype, 'getTransactions').mockResolvedValue([missed]);
+
+    await service.poll();
+
+    expect(markPaid).toHaveBeenCalledWith(InvoiceProvider.USDT, INVOICE_ID);
+    expect(rows.get(INVOICE_ID)?.status).toBe(InvoiceStatus.PAID);
+    expect(rows.get(INVOICE_ID)?.txHash).toBe(missed.hash().toString('hex'));
+    expect(stored?.cursor).toBe('100');
   });
 
   it('does not move the TonCenter cursor when getTransactions fails', async () => {

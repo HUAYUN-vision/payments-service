@@ -237,11 +237,33 @@ export class UsdtTonListener implements OnModuleInit {
       const transfer = parseOwnerTransaction(tx, jettonWallet);
       if (transfer) await this.apply(address, transfer);
     }
-    if (loaded.nextCursor == null) return;
-    await this.cursors.update(
-      { network: UsdtNetwork.TON },
-      { cursor: loaded.nextCursor.toString() },
-    );
+    if (loaded.nextCursor != null) {
+      await this.cursors.update(
+        { network: UsdtNetwork.TON },
+        { cursor: loaded.nextCursor.toString() },
+      );
+    }
+    // Курсор уже ушёл вперёд, когда уведомление без газа было отброшено.
+    // Пока есть pending, последняя страница читается снова и такая оплата закрывается.
+    await this.replayRecent(address, jettonWallet);
+  }
+
+  private async replayRecent(address: string, jettonWallet: Address): Promise<void> {
+    const pending = await this.invoices.count({
+      where: {
+        provider: InvoiceProvider.USDT,
+        network: UsdtNetwork.TON,
+        status: InvoiceStatus.PENDING,
+      },
+    });
+    if (pending === 0) return;
+    const recent = await this.tonTransactions(this.tonClient(), Address.parse(address), {
+      limit: TONCENTER_PAGE,
+    });
+    for (const tx of recent) {
+      const transfer = parseOwnerTransaction(tx, jettonWallet);
+      if (transfer) await this.apply(address, transfer);
+    }
   }
 
   /** Первая транзакция аккаунта — уже в блоке. Её не оплачиваем, с неё начинается курсор. */

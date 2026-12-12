@@ -128,6 +128,25 @@ describe('TON transaction parser', () => {
     expect(aborted?.comment).toBe('x');
   });
 
+  it('accepts a notification whose compute was skipped for lack of gas', () => {
+    const skipped = tx({
+      lt: 6n,
+      aborted: true,
+      body: notification(1_000_000n, text('8cce4f33-d631-4882-a103-5744c429580a')),
+    });
+    skipped.description = {
+      type: 'generic',
+      aborted: true,
+      creditFirst: true,
+      computePhase: { type: 'skipped', reason: 'no-gas' },
+      destroyed: false,
+    };
+    const parsed = parseOwnerTransaction(skipped, JETTON);
+    expect(parsed?.success).toBe(true);
+    expect(parsed?.amount).toBe(1_000_000n);
+    expect(parsed?.comment).toBe('8cce4f33-d631-4882-a103-5744c429580a');
+  });
+
   it('walks newer transactions back to the cursor', async () => {
     const page = Array.from({ length: TONCENTER_PAGE }, (_, index) =>
       tx({ lt: BigInt(100 - index) }),
