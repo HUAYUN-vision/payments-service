@@ -39,7 +39,7 @@
     "@nestjs/typeorm": "^12.0.3",
     "@noble/curves": "^1.9.7",
     "@noble/hashes": "^1.8.0",
-    "@scure/base": "^1.2.6",
+    "@scure/base": "^2.5.1",
     "@scure/bip32": "^1.7.0",
     "@ton/core": "^0.63.1",
     "@ton/ton": "^16.2.2",
