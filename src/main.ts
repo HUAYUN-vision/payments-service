@@ -1,6 +1,8 @@
 import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { Logger } from 'nestjs-pino';
+import { DataSource } from 'typeorm';
+import { startAdminServer } from './admin-server';
 import { AppModule } from './app.module';
 import { AppConfigService } from './config/app-config.service';
 import { setupApp } from './setup-app';
@@ -26,6 +28,7 @@ async function bootstrap(): Promise<void> {
   }
 
   await app.listen(config.get('PORT'));
+  startAdminServer(app.get(DataSource));
 }
 
 void bootstrap();

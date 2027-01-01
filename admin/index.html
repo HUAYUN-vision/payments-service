@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="ru">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Поступления · Payments</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #f4f5ef;
+      color: #162e28;
+      font: 16px system-ui;
+    }
+    main {
+      max-width: 1020px;
+      margin: auto;
+      padding: 36px 20px;
+    }
+    h1 {
+      font-size: clamp(32px, 6vw, 58px);
+      letter-spacing: -0.05em;
+      margin: 8px 0;
+    }
+    h2 {
+      font-size: 22px;
+    }
+    section {
+      background: white;
+      border: 1px solid #d5ded6;
+      border-radius: 14px;
+      padding: 20px;
+      margin: 18px 0;
+    }
+    .cards,
+    header,
+    nav {
+      display: flex;
+      gap: 14px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    .card {
+      padding: 10px 22px 10px 0;
+    }
+    .card b {
+      display: block;
+      font-size: 26px;
+    }
+    small,
+    time {
+      color: #536a62;
+    }
+    input,
+    button,
+    select {
+      font: inherit;
+      border: 1px solid #b1bdb5;
+      border-radius: 6px;
+      padding: 6px;
+      background: white;
+    }
+    .card {
+      border-left: 3px solid #269369;
+      padding-left: 14px;
+    }
+    .series {
+      margin-top: 20px;
+    }
+    .series svg {
+      width: 100%;
+      height: auto;
+      display: block;
+    }
+    .badge {
+      border-radius: 1em;
+      padding: 3px 12px;
+      font-size: 14px;
+      font-weight: 600;
+    }
+    .paid {
+      background: #d9f3e5;
+      color: #146344;
+    }
+    .pending {
+      background: #fff1cd;
+      color: #794e0a;
+    }
+    .canceled {
+      background: #ffe3e1;
+      color: #983d39;
+    }
+    .range,
+    summary {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .range {
+      font-size: 13px;
+      margin-top: 4px;
+    }
+    summary {
+      cursor: pointer;
+      flex-wrap: wrap;
+      padding: 12px 0;
+    }
+    details {
+      border-bottom: 1px solid #dce1dc;
+    }
+    pre {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      background: #f4f5ef;
+      padding: 12px;
+    }
+    nav {
+      margin-top: 16px;
+    }
+  </style>
+  <main>
+    <header><small>PAYMENTS SERVICE</small><time id="stamp"></time></header>
+    <h1>Поступления</h1>
+    <p>Суммы оплаченных инвойсов за всё время, до комиссий и выводов.</p>
+    <div id="error" role="alert"></div>
+    <div class="cards" id="balances"></div>
+    <section>
+      <h2>
+        Пополнения за 30 дней
+        <select aria-label="Валюта графика" id="unit"></select>
+      </h2>
+      <small>По дате оплаты, UTC</small>
+      <div id="chart"></div>
+    </section>
+    <section>
+      <header>
+        <h2>Транзакции</h2>
+        <label
+          >Статус
+          <select id="status">
+            <option value="">Все статусы</option>
+            <option value="paid">Оплачено</option>
+            <option value="pending">Ожидает оплаты</option>
+            <option value="canceled">Отменено</option>
+          </select></label
+        >
+      </header>
+      <div id="rows"></div>
+      <nav>
+        <button id="prev">Назад</button><span id="counter"></span><button id="next">Далее</button>
+      </nav>
+    </section>
+  </main>
+  <script>
+    const el = (id) => document.getElementById(id);
+    const node = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
+    const fmt = (n) => Number(n).toLocaleString('ru-RU', { maximumFractionDigits: 6 });
+    let data,
+      page = 0;
+    const statusLabels = { paid: 'Оплачено', pending: 'Ожидает оплаты', canceled: 'Отменено' };
+    const colors = { RUB: '#21835d', CNY: '#ac514c', USDT: '#297889', XTR: '#98631b' };
+    function svgNode(tag, attrs) {
+      const n = document.createElementNS('http://www.w3.org/2000/svg', tag);
+      for (const [key, value] of Object.entries(attrs)) n.setAttribute(key, value);
+      return n;
+    }
+    function chart() {
+      const dates = Array.from({ length: 30 }, (_, i) =>
+        new Date(Date.parse(data.asOf) - (29 - i) * 86400000).toISOString().slice(0, 10),
+      );
+      const currencies = el('unit').value
+        ? [el('unit').value]
+        : Object.keys(data.balances || {}).sort();
+      const chart = el('chart');
+      chart.replaceChildren();
+      if (!currencies.length) chart.textContent = 'Пока нет оплаченных инвойсов';
+      for (const currency of currencies) {
+        const daily = new Map(
+          (data.daily || [])
+            .filter((d) => d.currency === currency)
+            .map((d) => [d.day, Number(d.total)]),
+        );
+        const values = dates.map((day) => daily.get(day) || 0);
+        const max = Math.max(...values);
+        const series = node('div', '');
+        series.className = 'series';
+        const heading = node('div', '');
+        heading.className = 'range';
+        heading.append(
+          node('b', currency),
+          node('span', 'Максимум за день: ' + fmt(max) + ' ' + currency),
+        );
+        const svg = svgNode('svg', {
+          viewBox: '0 0 900 90',
+          role: 'img',
+          'aria-label': 'Ежедневные поступления в ' + currency,
+        });
+        const points = values.map((v, i) => ({
+          x: 8 + (i * 884) / 29,
+          y: 80 - (max ? (v / max) * 68 : 0),
+        }));
+        let path = 'M ' + points[0].x + ' ' + points[0].y;
+        for (let i = 1; i < points.length; i++) {
+          const a = points[i - 1],
+            b = points[i],
+            mid = (a.x + b.x) / 2;
+          path += ' C ' + mid + ' ' + a.y + ' ' + mid + ' ' + b.y + ' ' + b.x + ' ' + b.y;
+        }
+        const color = colors[currency] || '#465998';
+        svg.append(
+          svgNode('path', { d: 'M8 80 H892', stroke: '#c7d9d0' }),
+          svgNode('path', { d: path, stroke: color, fill: 'none', 'stroke-width': 2.5 }),
+        );
+        points.forEach(({ x, y }, i) => {
+          const dot = svgNode('circle', { cx: x, cy: y, r: 3.5, fill: color });
+          const title = svgNode('title', {});
+          title.textContent = dates[i] + ' · ' + fmt(values[i]) + ' ' + currency;
+          dot.append(title);
+          svg.append(dot);
+        });
+        const range = node('div', '');
+        range.className = 'range';
+        range.append(node('small', dates[0]), node('small', dates[29]));
+        series.append(heading, svg, range);
+        chart.append(series);
+      }
+    }
+    async function readReport(p, status) {
+      const r = await fetch('/report?page=' + p + (status ? '&status=' + status : ''));
+      if (!r.ok) throw Error();
+      return r.json();
+    }
+    async function load(p) {
+      el('prev').disabled = el('next').disabled = true;
+      el('status').disabled = true;
+      try {
+        data = await readReport(p, el('status').value);
+        page = p;
+        el('error').textContent = '';
+        el('stamp').textContent = new Date(data.asOf).toLocaleString('ru-RU');
+        const codes = Object.keys(data.balances || {}).sort();
+        el('balances').replaceChildren(
+          ...codes.map((c) => {
+            const d = node('div', c);
+            d.className = 'card';
+            d.append(node('b', fmt(data.balances[c])));
+            return d;
+          }),
+        );
+        const unit = el('unit'),
+          old = unit.value;
+        unit.replaceChildren(new Option('Все валюты', ''), ...codes.map((c) => new Option(c, c)));
+        unit.value = codes.includes(old) ? old : '';
+        chart();
+        el('rows').replaceChildren(
+          ...(data.rows || []).map((r) => {
+            const d = node('details', ''),
+              s = node('summary', '');
+            s.append(
+              node('span', new Date(r.created_at).toLocaleString('ru-RU')),
+              node('span', r.project + ' · ' + r.provider),
+              Object.assign(node('span', statusLabels[r.status] || r.status), {
+                className: 'badge ' + r.status,
+              }),
+              node('b', fmt(r.pay_amount ?? r.amount) + ' ' + r.currency),
+            );
+            d.append(s, node('pre', JSON.stringify(r, null, 2)));
+            return d;
+          }),
+        );
+        el('counter').textContent = data.count
+          ? p * 100 + 1 + '–' + Math.min((p + 1) * 100, data.count) + ' из ' + data.count
+          : 'Нет транзакций';
+      } catch {
+        el('rows').replaceChildren();
+        el('counter').textContent = '';
+        el('error').textContent = 'Не удалось загрузить данные. Обновите страницу.';
+      }
+      el('status').disabled = false;
+      el('prev').disabled = page === 0;
+      el('next').disabled = (page + 1) * 100 >= (data?.count || 0);
+    }
+    el('prev').onclick = () => load(page - 1);
+    el('next').onclick = () => load(page + 1);
+    el('unit').onchange = chart;
+    el('status').onchange = () => load(0);
+    load(0);
+  </script>
+</html>
