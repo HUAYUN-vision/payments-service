@@ -1,3 +1,4 @@
+import { StarsService } from '../stars/stars.service';
 import { randomUUID } from 'node:crypto';
 import {
   BadRequestException,
@@ -34,10 +35,12 @@ export class InvoicesService {
     yookassaService: YookassaService,
     wechatService: WechatService,
     usdtService: UsdtService,
+    starsService: StarsService,
   ) {
     this.providers = {
       [InvoiceProvider.YOOKASSA]: yookassaService,
       [InvoiceProvider.WECHAT]: wechatService,
+      [InvoiceProvider.STARS]: starsService,
       [InvoiceProvider.USDT]: usdtService,
     };
   }

@@ -1,3 +1,5 @@
+import { StarsService } from '../stars/stars.service';
+import { CallbacksModule } from '../callbacks/callbacks.module';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { InvoiceEntity } from '../database/entities/invoice.entity';
@@ -8,8 +10,14 @@ import { InvoicesController } from './invoices.controller';
 import { InvoicesService } from './invoices.service';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([InvoiceEntity]), YookassaModule, WechatModule, UsdtModule],
+  imports: [
+    CallbacksModule,
+    TypeOrmModule.forFeature([InvoiceEntity]),
+    YookassaModule,
+    WechatModule,
+    UsdtModule,
+  ],
   controllers: [InvoicesController],
-  providers: [InvoicesService],
+  providers: [StarsService, InvoicesService],
 })
 export class InvoicesModule {}

@@ -1,3 +1,4 @@
+import type { StarsService } from '../stars/stars.service';
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import type { Repository } from 'typeorm';
 import { InvoiceEntity, InvoiceProvider, UsdtNetwork } from '../database/entities/invoice.entity';
@@ -39,7 +40,7 @@ describe('InvoicesService USDT', () => {
     createPayment: usdtPayment,
   } as unknown as UsdtService;
 
-  const service = new InvoicesService(invoices, yookassa, wechat, usdt);
+  const service = new InvoicesService(invoices, yookassa, wechat, usdt, {} as StarsService);
 
   beforeEach(() => {
     usdtOn = false;

@@ -115,6 +115,15 @@ describe('Invoices (e2e)', () => {
     expect(JSON.stringify(res.body.message)).toMatch(/provider|amount|callbackUrl/);
   });
 
+  it('rejects fractional Stars before invoice creation', async () => {
+    const res = await api()
+      .post('/api/v1/invoices')
+      .set('x-api-key', KEY_A)
+      .send({ provider: 'stars', amount: 25.5, callbackUrl })
+      .expect(400);
+    expect(res.body.message).toContain('amount must be a whole number of Stars');
+  });
+
   it('requires returnUrl for yookassa', async () => {
     const res = await api()
       .post('/api/v1/invoices')

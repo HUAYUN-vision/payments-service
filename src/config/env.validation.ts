@@ -64,6 +64,8 @@ export const envSchema = z.object({
   CALLBACK_TIMEOUT_MS: z.coerce.number().int().positive().default(10_000),
   CALLBACK_MAX_ATTEMPTS: z.coerce.number().int().positive().default(12),
 
+  TELEGRAM_STARS_BOT_TOKEN: optionalString,
+
   // --- YooKassa ---
   YOOKASSA_SHOP_ID: optionalString,
   YOOKASSA_SECRET_KEY: optionalString,

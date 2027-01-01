@@ -1,4 +1,5 @@
 process.env.NODE_ENV = 'test';
+process.env.TELEGRAM_STARS_BOT_TOKEN = '';
 process.env.LOG_LEVEL = 'silent';
 
 // Postgres для e2e поднимается в test/global-setup.ts (testcontainers, нужен Docker)

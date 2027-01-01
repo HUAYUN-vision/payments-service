@@ -65,8 +65,12 @@ export class CallbacksService implements OnModuleDestroy {
    * Переводит pending-инвойс в paid и отправляет уведомление.
    * Идемпотентно: повторные вебхуки провайдера ничего не меняют.
    */
-  async markPaid(provider: InvoiceProvider, externalId: string): Promise<boolean> {
-    return this.transition(provider, externalId, InvoiceStatus.PAID);
+  async markPaid(
+    provider: InvoiceProvider,
+    externalId: string,
+    telegramChargeId?: string,
+  ): Promise<boolean> {
+    return this.transition(provider, externalId, InvoiceStatus.PAID, telegramChargeId);
   }
 
   async markCanceled(provider: InvoiceProvider, externalId: string): Promise<boolean> {
@@ -148,12 +152,14 @@ export class CallbacksService implements OnModuleDestroy {
     provider: InvoiceProvider,
     externalId: string,
     status: InvoiceStatus.PAID | InvoiceStatus.CANCELED,
+    telegramChargeId?: string,
   ): Promise<boolean> {
     const now = new Date();
     const result = await this.invoices.update(
       { provider, externalId, status: InvoiceStatus.PENDING },
       {
         status,
+        ...(telegramChargeId && { telegramChargeId }),
         ...(status === InvoiceStatus.PAID ? { paidAt: now } : { canceledAt: now }),
         callbackStatus: CallbackStatus.PENDING,
         callbackAttempts: 0,

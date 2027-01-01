@@ -11,6 +11,7 @@ import {
 export enum InvoiceProvider {
   YOOKASSA = 'yookassa',
   WECHAT = 'wechat',
+  STARS = 'stars',
   USDT = 'usdt',
 }
 
@@ -99,6 +100,9 @@ export class InvoiceEntity {
   /** Комментарий перевода. У TON равен id инвойса, у остальных сетей пусто. */
   @Column({ type: 'varchar', length: 128, nullable: true })
   memo: string | null;
+
+  @Column({ name: 'telegram_charge_id', type: 'text', nullable: true })
+  telegramChargeId: string | null;
 
   /** Хеш транзакции, которой закрыли инвойс. В external_id не пишется. */
   @Column({ name: 'tx_hash', type: 'varchar', length: 128, nullable: true })

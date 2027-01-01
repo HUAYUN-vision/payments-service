@@ -1,5 +1,6 @@
 import {
   IsEnum,
+  IsInt,
   IsNumber,
   IsObject,
   IsOptional,
@@ -37,10 +38,14 @@ export class CreateInvoiceDto {
 
   /**
    * Сумма в основных единицах валюты, до 2 знаков после запятой.
-   * Валюта определяется провайдером: yookassa — RUB, wechat — CNY, usdt — USDT.
+   * Валюта определяется провайдером: yookassa — RUB, wechat — CNY, usdt — USDT, stars — целое число XTR.
    * @example 199.9
    */
   @IsNumber({ maxDecimalPlaces: 2, allowNaN: false, allowInfinity: false })
+  @IsInt({
+    validateIf: (dto: CreateInvoiceDto) => dto.provider === InvoiceProvider.STARS,
+    message: 'amount must be a whole number of Stars',
+  })
   @Min(0.01)
   @Max(999_999_999)
   amount: number;
